@@ -1,8 +1,8 @@
 <div align="center">
   <img src="Resources/AppIcon.png" width="96" height="96" alt="TextLens app icon">
   <h1>TextLens</h1>
-  <p><strong>Select a region of your screen and copy the text inside it.</strong></p>
-  <p>Offline screen OCR for macOS. Copy an error message from a screenshot, a paragraph from a scanned PDF, or a caption from a paused video.</p>
+  <p><strong>Fast, offline screen OCR for macOS.</strong></p>
+  <p>Press a shortcut, drag over text, and paste. Copy text from screenshots, scanned PDFs, and paused videos.</p>
   <p><a href="#install"><strong>Install with Homebrew</strong></a> · <a href="https://github.com/MRZ07/TextLens/releases/latest">Download for Mac</a> · <a href="#quick-start">Quick start</a></p>
   <p>Requires macOS 14 Sonoma or later and an Apple silicon Mac.</p>
 </div>
