@@ -1,21 +1,17 @@
 <div align="center">
-  <img src="Resources/AppIcon.png" width="104" height="104" alt="TextLens app icon">
+  <img src="Resources/AppIcon.png" width="96" height="96" alt="TextLens app icon">
   <h1>TextLens</h1>
-  <p><strong>Copy the text you see on your Mac.</strong></p>
-  <p>Fast, offline OCR for screenshots, scanned PDFs, and paused video.</p>
-  <p><a href="#install"><strong>Install with Homebrew</strong></a> · <a href="https://github.com/MRZ07/TextLens/releases/latest">Download for Mac</a></p>
-  <p>macOS 14 Sonoma or later · Apple silicon · Signed and notarized releases</p>
+  <p><strong>Select a region of your screen and copy the text inside it.</strong></p>
+  <p>Offline screen OCR for macOS. Copy an error message from a screenshot, a paragraph from a scanned PDF, or a caption from a paused video.</p>
+  <p><a href="#install"><strong>Install with Homebrew</strong></a> · <a href="https://github.com/MRZ07/TextLens/releases/latest">Download for Mac</a> · <a href="#quick-start">Quick start</a></p>
+  <p>Requires macOS 14 Sonoma or later and an Apple silicon Mac.</p>
 </div>
 
-![A screen selection reading “Platform 4 — Departure 08:42” becomes pasteable text.](Resources/ReadmeCapture.svg)
-
-## A speed-focused TRex alternative
-
-TextLens is built for the screen-to-clipboard workflow. Use either of two global shortcuts to keep the original line breaks or paste everything as one line. Recognition runs locally with Apple Vision, and you can search and recopy recent captures from the menu bar.
-
-TextLens detects the language automatically by default. You can also prefer your system language or choose a specific language. Accurate mode retries weak results with enhanced contrast and language detection. With a preferred language, Fast mode tries a quicker pass for clear text and switches to Accurate for uncertain results.
+![TextLens selects the word TEST on screen and copies it so it can be pasted on a new line in TextEdit](Resources/TextLens-Workflow.gif)
 
 ## Install
+
+**Homebrew**
 
 ```sh
 brew tap MRZ07/textlens https://github.com/MRZ07/TextLens
@@ -23,26 +19,36 @@ brew trust --cask MRZ07/textlens/textlens
 brew install --cask MRZ07/textlens/textlens
 ```
 
-For a direct install, download the signed ZIP, unzip it, and drag **TextLens.app** to **Applications**. [Download the latest release](https://github.com/MRZ07/TextLens/releases/latest).
+**Direct download**
 
-## Capture, then paste
+Download the signed and notarized ZIP, unzip it, and drag **TextLens.app** to **Applications**. [Download the latest release](https://github.com/MRZ07/TextLens/releases/latest).
 
-| What you want to do | Where to start |
+## Quick start
+
+1. Open **TextLens** from Applications. It lives in the menu bar.
+2. Press <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>T</kbd> and drag around the text. On first use, allow screen recording if macOS asks.
+3. Paste the recognized text with <kbd>⌘</kbd><kbd>V</kbd>.
+
+| To do this | Use |
 | --- | --- |
 | Capture a region and keep its line breaks | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>T</kbd> |
-| Capture a region as one line | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>L</kbd> |
-| Extract text from a saved screenshot or photo | Menu bar → **Read Text from Image…** |
-| Find and copy text from an earlier capture | Menu bar → **Capture History…** |
+| Copy a region as one line | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>L</kbd> |
+| Copy text from a saved screenshot or photo | Menu bar → **Read Text from Image…** |
+| Search and copy previous captures | Menu bar → **Capture History…** |
 
-For a screen capture, drag around the text, then paste it with <kbd>⌘</kbd><kbd>V</kbd>. You can change either shortcut in **Settings → Shortcuts**. If automatic copying is off, use **Copy Text** in Capture History.
+Change either shortcut in **Settings → Shortcuts**. If automatic copying is off, use **Copy Text** in Capture History.
 
-## Privacy and settings
+## Recognition and privacy
 
-- **On-device recognition.** Images stay on your Mac. TextLens saves the newest 100 text captures and discards the temporary screenshots. Clear saved text under **Settings → History**.
-- **Screen recording access.** Open TextLens to see your access status under **Settings → General**. Use **Open System Settings…** to manage access, then reopen TextLens if macOS asks. You can read saved images without granting screen recording access.
-- **Notifications and startup.** Control text previews, sound, and launch at login under **Settings → General**. macOS notification settings and Focus can suppress banners or sound. Text previews can appear on the Lock Screen.
-- **OCR recovery.** If Vision fails, TextLens retries on the CPU. It can also use an existing Homebrew installation of Tesseract with the appropriate language data as an offline fallback.
-- **Recognition and clipboard.** Set the text language, mode, optional spelling correction, and automatic copying under **Settings → Capture**.
+- **Offline OCR.** Apple Vision reads text on your Mac. TextLens discards temporary screenshots and keeps the 100 most recent text captures locally. Clear them at any time in **Settings → History**.
+- **Multiple languages.** TextLens detects the language automatically by default. Use **Settings → Capture** to choose a language, use your system language, or enable spelling correction.
+- **Small text and tight selections.** Accurate mode can enlarge a selection and adjust contrast to recover difficult text. Fast mode prioritizes a quicker first pass for supported languages and switches to Accurate when a result is uncertain.
+- **Screen recording access.** Check or manage permission in **Settings → General**. If macOS asks, reopen TextLens after granting access. You can read saved images without screen recording permission.
+- **Notifications and startup.** Manage text previews, sound, and launch at login in **Settings → General**. Text previews can appear on the Lock Screen.
+
+## Feedback
+
+If TextLens saves you time, give it a star on GitHub to help others find it. [Star TextLens](https://github.com/MRZ07/TextLens) · [Report an issue](https://github.com/MRZ07/TextLens/issues).
 
 ## Update or build from source
 
