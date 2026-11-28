@@ -115,12 +115,6 @@ public struct VisionTextRecognizer: TextRecognizing {
            let normalized = try? recognize(prepared, language: language) {
             result = result?.merging(normalized) ?? normalized
         }
-        if let result, result.isReliable { return result.text }
-
-        if let upright = input.uprightImage,
-           let text = try? TesseractTextRecognizer.recognize(upright, language: language, correctsLanguage: correctsLanguage) {
-            return text.isEmpty ? result?.text ?? "" : text
-        }
         if let result { return result.text }
         throw VisionTextRecognitionError.failed(error.localizedDescription)
     }

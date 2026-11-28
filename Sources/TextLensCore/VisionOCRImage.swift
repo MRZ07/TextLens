@@ -46,12 +46,6 @@ struct VisionOCRImage {
         }
     }
 
-    var uprightImage: CGImage? {
-        if orientation == .up { return image }
-        let rotation = rotation
-        return render(width: rotation.width, height: rotation.height, padding: 0, enhanceContrast: false)
-    }
-
     func needsLargerText(_ result: VisionOCRResult) -> Bool {
         let height = CGFloat(rotation.height)
         return min(image.width, image.height) <= 96
