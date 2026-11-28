@@ -34,6 +34,14 @@ struct VisionOCRResult {
         !lines.isEmpty && lines.allSatisfy { $0.confidence >= Self.reliableConfidence }
     }
 
+    func labelText(expectedCount: Int) -> String? {
+        guard isReliable else { return nil }
+        let labels = lines.sorted { $0.bounds.minX < $1.bounds.minX }
+            .map(\.text).joined().filter { !$0.isWhitespace }
+        guard labels.count == expectedCount, labels.allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        return labels
+    }
+
     func merging(_ retry: Self) -> Self {
         if lines.isEmpty { return retry }
 

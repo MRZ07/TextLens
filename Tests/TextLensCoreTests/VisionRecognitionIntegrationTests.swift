@@ -42,6 +42,30 @@ final class VisionRecognitionIntegrationTests: XCTestCase {
         XCTAssertTrue(recognizedText.isEmpty)
     }
 
+    func testRecognizesFramedKeyLabelsAsOneLine() async throws {
+        let image = try renderedKeyRow(["Q", "W", "E", "R"])
+        let bitmap = NSBitmapImageRep(cgImage: image)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+
+        let text = try await VisionTextRecognizer(language: "en-US").recognize(imageData: png)
+
+        XCTAssertEqual(text, "QWER")
+    }
+
+    func testPreparesFramedRowAndIgnoresSmallerKeyLegend() throws {
+        let image = try renderedKeyRow(["Q", "W", "E", "R"])
+        let prepared = try XCTUnwrap(OCRLabelRow(image: image)?.prepared())
+
+        XCTAssertEqual(prepared.labelCount, 4)
+        XCTAssertLessThan(prepared.image.width, image.width)
+    }
+
+    func testDoesNotFlattenAFramedRowWithMultipleFullSizeCharactersPerCell() throws {
+        let image = try renderedKeyRow(["Q", "WX", "E", "R"])
+
+        XCTAssertNil(OCRLabelRow(image: image)?.prepared())
+    }
+
     func testPreparedCaptureUpscalesAndMapsPaddedBoundsBackToOriginal() throws {
         let imageData = try renderedCoreTextImage("Build 4827", width: 164, height: 36, fontSize: 22)
         let source = try XCTUnwrap(CGImageSourceCreateWithData(imageData as CFData, nil))
@@ -106,6 +130,41 @@ final class VisionRecognitionIntegrationTests: XCTestCase {
         context.setFillColor(gray: background, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
 
+        drawText(
+            text, in: context, at: CGPoint(x: fontSize / 2, y: (CGFloat(height) - fontSize) / 2),
+            fontSize: fontSize, foreground: foreground
+        )
+
+        let cgImage = try XCTUnwrap(context.makeImage())
+        let bitmap = NSBitmapImageRep(cgImage: cgImage)
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    private func renderedKeyRow(_ labels: [String]) throws -> CGImage {
+        let keyWidth = 100
+        let height = 60
+        let width = keyWidth * labels.count
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ))
+        context.setFillColor(gray: 0.76, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(gray: 0.18, alpha: 1)
+        context.fill(CGRect(x: 0, y: height - 9, width: width, height: 9))
+        for (index, label) in labels.enumerated() {
+            let x = index * keyWidth
+            context.setFillColor(gray: 0.18, alpha: 1)
+            context.fill(CGRect(x: x, y: 0, width: 5, height: height))
+            drawText(label, in: context, at: CGPoint(x: x + 13, y: 13), fontSize: 32, foreground: 0.3)
+        }
+        drawText("3", in: context, at: CGPoint(x: 245, y: 3), fontSize: 11, foreground: 0.3)
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func drawText(
+        _ text: String, in context: CGContext, at origin: CGPoint, fontSize: CGFloat, foreground: CGFloat
+    ) {
         let systemFont = NSFont.systemFont(ofSize: fontSize, weight: .medium)
         let font = CTFontCreateWithName(systemFont.fontName as CFString, fontSize, nil)
         let color = CGColor(gray: foreground, alpha: 1)
@@ -117,17 +176,8 @@ final class VisionRecognitionIntegrationTests: XCTestCase {
             ]
         )
         let line = CTLineCreateWithAttributedString(attributedText)
-        context.textPosition = CGPoint(x: fontSize / 2, y: (CGFloat(height) - fontSize) / 2)
+        context.textPosition = origin
         CTLineDraw(line, context)
-
-        guard let cgImage = context.makeImage() else {
-            throw ImageRenderError.couldNotCreatePNG
-        }
-        let bitmap = NSBitmapImageRep(cgImage: cgImage)
-        guard let png = bitmap.representation(using: .png, properties: [:]) else {
-            throw ImageRenderError.couldNotCreatePNG
-        }
-        return png
     }
 }
 

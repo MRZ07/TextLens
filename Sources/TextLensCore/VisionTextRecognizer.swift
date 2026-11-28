@@ -71,6 +71,15 @@ public struct VisionTextRecognizer: TextRecognizing {
     }
 
     private func recognizeWithRecovery(_ input: VisionOCRImage, language: String?) throws -> String {
+        if input.orientation == .up,
+           let row = OCRLabelRow(image: input.image)?.prepared(),
+           let labels = try? recognize(
+               VisionOCRImage(image: row.image), language: language ?? Self.preferredLanguage(), languageCorrection: false
+           ),
+           let text = labels.labelText(expectedCount: row.labelCount) {
+            return text
+        }
+
         var fastResult: VisionOCRResult?
         if mode == .fast, let language, Self.fastLanguages.contains(language) {
             fastResult = try? recognize(input, level: .fast, language: language)
@@ -123,11 +132,12 @@ public struct VisionTextRecognizer: TextRecognizing {
         _ input: VisionOCRImage,
         level: VNRequestTextRecognitionLevel = .accurate,
         language: String?,
-        onCPU: Bool = false
+        onCPU: Bool = false,
+        languageCorrection: Bool? = nil
     ) throws -> VisionOCRResult {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = level
-        request.usesLanguageCorrection = correctsLanguage
+        request.usesLanguageCorrection = languageCorrection ?? correctsLanguage
         if let language {
             request.recognitionLanguages = [language]
         } else {

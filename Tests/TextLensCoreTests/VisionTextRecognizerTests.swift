@@ -47,6 +47,16 @@ final class VisionTextRecognizerTests: XCTestCase {
         XCTAssertEqual(primary.merging(retry).text, "Ready\nReady")
     }
 
+    func testFramedLabelsAreReadLeftToRightAndMustMatchTheDetectedCount() {
+        let result = VisionOCRResult(lines: [
+            .init(text: "E R", confidence: 0.99, bounds: CGRect(x: 0.6, y: 0.2, width: 0.3, height: 0.5)),
+            .init(text: "Q W", confidence: 0.98, bounds: CGRect(x: 0.1, y: 0.2, width: 0.3, height: 0.5)),
+        ])
+
+        XCTAssertEqual(result.labelText(expectedCount: 4), "QWER")
+        XCTAssertNil(result.labelText(expectedCount: 5))
+    }
+
     private func line(_ text: String, confidence: Float, y: CGFloat, width: CGFloat = 0.6) -> VisionOCRResult.Line {
         .init(text: text, confidence: confidence, bounds: CGRect(x: 0.1, y: y, width: width, height: 0.08))
     }
