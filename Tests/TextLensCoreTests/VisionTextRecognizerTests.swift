@@ -1,3 +1,4 @@
+import CoreGraphics
 import XCTest
 @testable import TextLensCore
 
@@ -8,28 +9,46 @@ final class VisionTextRecognizerTests: XCTestCase {
     }
 
     func testAConfidentFirstLineDoesNotMakeAnUncertainPassReliable() {
-        let result = VisionTextRecognizer.RecognitionResult(lines: [
-            .init(text: "Recognized heading", confidence: 0.98),
-            .init(text: "Unclear detail", confidence: 0.6),
+        let result = VisionOCRResult(lines: [
+            line("Recognized heading", confidence: 0.98, y: 0.7),
+            line("Unclear detail", confidence: 0.6, y: 0.5),
         ])
 
         XCTAssertFalse(result.isReliable)
     }
 
-    func testRetryPrefersReadableCoverageOverTheHighestSingleConfidence() {
-        let partial = VisionTextRecognizer.RecognitionResult(lines: [
-            .init(text: "Heading", confidence: 0.99),
+    func testRetryAddsMissingLinesAndKeepsOriginalReadingOrder() {
+        let primary = VisionOCRResult(lines: [
+            line("Heading", confidence: 0.99, y: 0.7),
+            line("Footer", confidence: 0.96, y: 0.3),
         ])
-        let complete = VisionTextRecognizer.RecognitionResult(lines: [
-            .init(text: "Heading", confidence: 0.91),
-            .init(text: "A second line", confidence: 0.88),
-        ])
-        let noise = VisionTextRecognizer.RecognitionResult(lines: [
-            .init(text: "A long low-confidence string of characters", confidence: 0.2),
+        let retry = VisionOCRResult(lines: [
+            line("Heading", confidence: 0.91, y: 0.69),
+            line("Small middle line", confidence: 0.88, y: 0.5),
+            line("A low-confidence guess", confidence: 0.2, y: 0.1),
         ])
 
-        XCTAssertEqual(partial.preferring(complete).text, "Heading\nA second line")
-        XCTAssertEqual(complete.preferring(noise).text, complete.text)
+        XCTAssertEqual(primary.merging(retry).text, "Heading\nSmall middle line\nFooter")
+    }
+
+    func testRetryCorrectsAWholeLineWithoutReplacingItWithAFragment() {
+        let primary = VisionOCRResult(lines: [line("Invoice 4B27", confidence: 0.65, y: 0.5)])
+        let fragment = VisionOCRResult(lines: [line("4827", confidence: 0.99, y: 0.5, width: 0.25)])
+        let complete = VisionOCRResult(lines: [line("Invoice 4827", confidence: 0.97, y: 0.5)])
+
+        XCTAssertEqual(primary.merging(fragment).text, primary.text)
+        XCTAssertEqual(primary.merging(complete).text, complete.text)
+    }
+
+    func testRetryDoesNotRemoveRepeatedTextOnDifferentRows() {
+        let primary = VisionOCRResult(lines: [line("Ready", confidence: 0.98, y: 0.7)])
+        let retry = VisionOCRResult(lines: [line("Ready", confidence: 0.95, y: 0.5)])
+
+        XCTAssertEqual(primary.merging(retry).text, "Ready\nReady")
+    }
+
+    private func line(_ text: String, confidence: Float, y: CGFloat, width: CGFloat = 0.6) -> VisionOCRResult.Line {
+        .init(text: text, confidence: confidence, bounds: CGRect(x: 0.1, y: y, width: width, height: 0.08))
     }
 
     func testFormattingTrimsLinesAndDropsWhitespaceOnlyResults() {

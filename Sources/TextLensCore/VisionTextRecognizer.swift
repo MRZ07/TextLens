@@ -1,4 +1,3 @@
-import CoreImage
 import CoreML
 import Foundation
 import ImageIO
@@ -10,7 +9,6 @@ public struct VisionTextRecognizer: TextRecognizing {
         case fast
     }
 
-    private static let imageContext = CIContext()
     public static let supportedLanguages = supportedLanguages(for: .accurate)
     private static let fastLanguages = supportedLanguages(for: .fast)
 
@@ -67,71 +65,72 @@ public struct VisionTextRecognizer: TextRecognizing {
         let orientation = (properties?[kCGImagePropertyOrientation] as? UInt32)
             .flatMap(CGImagePropertyOrientation.init(rawValue:)) ?? .up
 
+        let input = VisionOCRImage(image: image, orientation: orientation)
         let configuredLanguage = language.flatMap { Self.supportedLanguages.contains($0) ? $0 : nil }
-        var fastResult: RecognitionResult?
-        if mode == .fast, let configuredLanguage, Self.fastLanguages.contains(configuredLanguage) {
-            fastResult = try? recognize(image, orientation: orientation, level: .fast, language: configuredLanguage)
-            if let fastResult, fastResult.isReliable { return fastResult.text }
-        }
-
-        let primary: RecognitionResult
-        do {
-            primary = try recognize(image, orientation: orientation, language: configuredLanguage)
-        } catch {
-            return try recoverFromVisionError(
-                error, image: image, orientation: orientation, language: configuredLanguage, fastResult: fastResult
-            )
-        }
-        if primary.isReliable { return primary.text }
-
-        var best = fastResult.map { primary.preferring($0) } ?? primary
-        if configuredLanguage != nil,
-           let detected = try? recognize(image, orientation: orientation, language: nil) {
-            best = best.preferring(detected)
-        }
-
-        if let enhanced = Self.enhancedImage(image, orientation: orientation) {
-            if let processed = try? recognize(enhanced, orientation: .up, language: configuredLanguage) {
-                best = best.preferring(processed)
-            }
-            if !best.isReliable, configuredLanguage != nil,
-               let detected = try? recognize(enhanced, orientation: .up, language: nil) {
-                best = best.preferring(detected)
-            }
-        }
-        return best.text
+        return try recognizeWithRecovery(input, language: configuredLanguage)
     }
 
-    private func recoverFromVisionError(
-        _ error: Error,
-        image: CGImage,
-        orientation: CGImagePropertyOrientation,
+    private func recognizeWithRecovery(_ input: VisionOCRImage, language: String?) throws -> String {
+        var fastResult: VisionOCRResult?
+        if mode == .fast, let language, Self.fastLanguages.contains(language) {
+            fastResult = try? recognize(input, level: .fast, language: language)
+            if let fastResult, fastResult.isReliable, !input.needsLargerText(fastResult) { return fastResult.text }
+        }
+
+        let primary: VisionOCRResult
+        do {
+            primary = try recognize(input, language: language)
+        } catch {
+            return try recoverUsingVision(input, language: language, fastResult: fastResult, error: error)
+        }
+        if primary.isReliable, !input.needsLargerText(primary) { return primary.text }
+
+        var result = fastResult.map { primary.merging($0) } ?? primary
+        if let prepared = input.prepared(enhanceContrast: !primary.isReliable),
+           let retry = try? recognize(prepared, language: language) {
+            result = result.merging(retry)
+        }
+
+        if !result.isReliable {
+            let alternateLanguage: String? = language == nil ? Self.preferredLanguage() : nil
+            if let retry = try? recognize(input, language: alternateLanguage) {
+                result = result.merging(retry)
+            }
+        }
+        return result.text
+    }
+
+    private func recoverUsingVision(
+        _ input: VisionOCRImage,
         language: String?,
-        fastResult: RecognitionResult?
+        fastResult: VisionOCRResult?,
+        error: Error
     ) throws -> String {
-        let cpuResult = try? recognize(image, orientation: orientation, language: language, onCPU: true)
+        let cpuResult = try? recognize(input, language: language, onCPU: true)
         if let cpuResult, cpuResult.isReliable { return cpuResult.text }
 
-        let recovered = cpuResult.map { cpu in fastResult.map { cpu.preferring($0) } ?? cpu } ?? fastResult
-        let upright = CIImage(cgImage: image).oriented(orientation)
-        let fallbackImage = orientation == .up ? image : Self.imageContext.createCGImage(upright, from: upright.extent)
-        if let fallbackImage,
-           let text = try? TesseractTextRecognizer.recognize(
-               fallbackImage, language: language, correctsLanguage: correctsLanguage
-           ) {
-            return text.isEmpty ? recovered?.text ?? "" : text
+        var result = cpuResult ?? fastResult
+        if let cpuResult, let fastResult { result = cpuResult.merging(fastResult) }
+        if let prepared = input.prepared(enhanceContrast: true),
+           let normalized = try? recognize(prepared, language: language) {
+            result = result?.merging(normalized) ?? normalized
         }
-        if let recovered { return recovered.text }
+        if let result, result.isReliable { return result.text }
+
+        if let upright = input.uprightImage,
+           let text = try? TesseractTextRecognizer.recognize(upright, language: language, correctsLanguage: correctsLanguage) {
+            return text.isEmpty ? result?.text ?? "" : text
+        }
+        if let result { return result.text }
         throw VisionTextRecognitionError.failed(error.localizedDescription)
     }
 
     private func recognize(
-        _ image: CGImage,
-        orientation: CGImagePropertyOrientation,
+        _ input: VisionOCRImage,
         level: VNRequestTextRecognitionLevel = .accurate,
         language: String?,
         onCPU: Bool = false
-    ) throws -> RecognitionResult {
+    ) throws -> VisionOCRResult {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = level
         request.usesLanguageCorrection = correctsLanguage
@@ -148,54 +147,15 @@ public struct VisionTextRecognizer: TextRecognizing {
             }
         }
 
-        try VNImageRequestHandler(cgImage: image, orientation: orientation).perform([request])
-        let lines = (request.results ?? []).compactMap { observation -> RecognitionResult.Line? in
-            guard let candidate = observation.topCandidates(1).first else { return nil }
+        try VNImageRequestHandler(cgImage: input.image, orientation: input.orientation).perform([request])
+        let lines = (request.results ?? []).compactMap { observation -> VisionOCRResult.Line? in
+            guard let candidate = observation.topCandidates(1).first,
+                  let bounds = input.originalBounds(for: observation.boundingBox) else { return nil }
             let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
-            return RecognitionResult.Line(text: text, confidence: candidate.confidence)
+            return VisionOCRResult.Line(text: text, confidence: candidate.confidence, bounds: bounds)
         }
-        return RecognitionResult(lines: lines)
-    }
-
-    private static func enhancedImage(_ image: CGImage, orientation: CGImagePropertyOrientation) -> CGImage? {
-        let upright = CIImage(cgImage: image).oriented(orientation)
-        let longestSide = max(upright.extent.width, upright.extent.height)
-        let scale = min(3, max(1, 1800 / longestSide))
-        let scaled = upright.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale])
-        let enhanced = scaled
-            .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 0, kCIInputContrastKey: 1.35])
-            .applyingFilter("CISharpenLuminance", parameters: [kCIInputSharpnessKey: 0.35])
-        return imageContext.createCGImage(enhanced, from: scaled.extent.integral)
-    }
-
-    struct RecognitionResult {
-        struct Line {
-            let text: String
-            let confidence: VNConfidence
-        }
-
-        let lines: [Line]
-
-        var text: String {
-            VisionTextRecognizer.formatRecognizedLines(lines.map(\.text))
-        }
-
-        var isReliable: Bool {
-            !lines.isEmpty && lines.allSatisfy { $0.confidence >= 0.8 }
-        }
-
-        private var score: Float {
-            lines.reduce(0) { score, line in
-                // Reward additional readable text while discounting long, low-confidence guesses.
-                let length = Float(min(line.text.count, 40))
-                return score + length * pow(line.confidence, 3)
-            }
-        }
-
-        func preferring(_ other: Self) -> Self {
-            other.score > score || (lines.isEmpty && !other.lines.isEmpty) ? other : self
-        }
+        return VisionOCRResult(lines: lines)
     }
 }
 

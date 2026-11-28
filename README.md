@@ -13,7 +13,7 @@
 
 TextLens is built for the screen-to-clipboard workflow. Use either of two global shortcuts to keep the original line breaks or paste everything as one line. Recognition runs locally with Apple Vision, and you can search and recopy recent captures from the menu bar.
 
-TextLens detects the language automatically by default. You can also prefer your system language or choose a specific language. Accurate mode retries weak results with enhanced contrast and language detection. With a preferred language, Fast mode tries a quicker pass for clear text and switches to Accurate for uncertain results.
+TextLens detects the language automatically by default. You can also prefer your system language or choose a specific language. Accurate mode enlarges tight captures and small text. It also retries uncertain results with improved contrast or a different language setting and combines compatible lines from the Vision passes. With a preferred language, Fast mode tries a quicker pass for clear text and switches to Accurate for uncertain results.
 
 ## Install
 

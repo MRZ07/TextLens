@@ -183,7 +183,7 @@ struct SettingsView: View {
             return "Automatic detection uses Accurate mode to identify the languages in the image."
         }
         if preferences.recognitionMode == .accurate {
-            return "Best for small text, images, and video. TextLens retries weak results with enhanced contrast and automatic language detection."
+            return "Enlarges small text and retries uncertain results with improved contrast or automatic language detection."
         }
         return "Tries a quicker pass for clear text in supported languages. Difficult text uses Accurate mode."
     }
