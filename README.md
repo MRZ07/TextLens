@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="Resources/AppIcon.png" width="96" height="96" alt="TextLens app icon">
+  <img src="Resources/AppIcon-Readme.png" width="96" height="96" alt="TextLens app icon">
   <h1>TextLens</h1>
   <p><strong>Fast, offline screen OCR for macOS.</strong></p>
   <p>Press a shortcut, drag over text, and paste. Copy text from screenshots, scanned PDFs, and paused videos.</p>
