@@ -3,15 +3,17 @@ import AppKit
 @MainActor
 final class TextLensApplicationDelegate: NSObject, NSApplicationDelegate {
     let loginItemController = LoginItemController()
+    private var capturePanelContent: (() -> NSViewController)?
+    private var capturePanel: NSWindow?
+    private var needsCapturePanelPresentation = false
     private var settingsContent: (() -> NSViewController)?
     private var settingsWindow: NSWindow?
-    private var needsSettingsPresentation = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let launchEvent = NSAppleEventManager.shared().currentAppleEvent
         let launchReason = launchEvent?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
         if launchReason != keyAELaunchedAsLogInItem {
-            showSettings()
+            showCapturePanel()
         }
 
         loginItemController.refresh()
@@ -34,7 +36,7 @@ final class TextLensApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        showSettings()
+        showCapturePanel()
         return false
     }
 
@@ -42,42 +44,75 @@ final class TextLensApplicationDelegate: NSObject, NSApplicationDelegate {
         loginItemController.refresh()
     }
 
-    func configureSettings(content: @escaping () -> NSViewController) {
-        settingsContent = content
-        if needsSettingsPresentation {
-            needsSettingsPresentation = false
-            Task { showSettings() }
+    func configureWindows(
+        capturePanel: @escaping () -> NSViewController,
+        settings: @escaping () -> NSViewController
+    ) {
+        capturePanelContent = capturePanel
+        settingsContent = settings
+        if needsCapturePanelPresentation {
+            needsCapturePanelPresentation = false
+            Task { showCapturePanel() }
         }
     }
 
-    func showSettings() {
-        if settingsWindow == nil {
-            guard let settingsContent else {
-                needsSettingsPresentation = true
+    func showCapturePanel() {
+        if capturePanel == nil {
+            guard let capturePanelContent else {
+                needsCapturePanelPresentation = true
                 return
             }
-            let preferredSize = NSSize(width: 730, height: 560)
-            let window = NSWindow(
-                contentRect: NSRect(origin: .zero, size: preferredSize),
-                styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                backing: .buffered,
-                defer: false
+            capturePanel = makeWindow(
+                title: "TextLens",
+                content: capturePanelContent(),
+                size: NSSize(width: 780, height: 525),
+                minimumSize: NSSize(width: 660, height: 400),
+                autosaveName: "TextLensCapturePanel"
             )
-            window.title = "TextLens Settings"
-            window.contentViewController = settingsContent()
-            window.contentMinSize = NSSize(width: 660, height: 490)
-            window.setContentSize(preferredSize)
-            window.isReleasedWhenClosed = false
-            window.center()
-            window.setFrameAutosaveName("TextLensSettingsWindow")
-            settingsWindow = window
         }
+        present(capturePanel)
+    }
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        if settingsWindow?.isMiniaturized == true {
-            settingsWindow?.deminiaturize(nil)
+    func showSettings() {
+        if settingsWindow == nil, let settingsContent {
+            settingsWindow = makeWindow(
+                title: "TextLens Settings",
+                content: settingsContent(),
+                size: NSSize(width: 730, height: 560),
+                minimumSize: NSSize(width: 660, height: 490),
+                autosaveName: "TextLensSettingsWindow"
+            )
         }
-        settingsWindow?.makeKeyAndOrderFront(nil)
+        present(settingsWindow)
+    }
+
+    private func makeWindow(
+        title: String, content: NSViewController, size: NSSize, minimumSize: NSSize, autosaveName: String
+    ) -> NSWindow {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = title
+        window.tabbingMode = .disallowed
+        window.contentViewController = content
+        window.contentMinSize = minimumSize
+        window.setContentSize(size)
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.setFrameAutosaveName(autosaveName)
+        return window
+    }
+
+    private func present(_ window: NSWindow?) {
+        guard let window else { return }
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        if window.isMiniaturized {
+            window.deminiaturize(nil)
+        }
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func presentEnableResult() {

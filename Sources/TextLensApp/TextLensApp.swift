@@ -6,22 +6,31 @@ import KeyboardShortcuts
 struct TextLensApp: App {
     @NSApplicationDelegateAdaptor(TextLensApplicationDelegate.self) private var applicationDelegate
     @StateObject private var model = CaptureViewModel()
-    @Environment(\.openWindow) private var openWindow
 
     var body: some Scene {
         let model = model
-        let openWindow = openWindow
+        let applicationDelegate = applicationDelegate
         let loginItemController = applicationDelegate.loginItemController
-        let _ = applicationDelegate.configureSettings {
-            let controller = NSHostingController(rootView: SettingsView(
-                model: model,
-                preferences: model.preferences,
-                loginItemController: loginItemController,
-                openHistory: { openWindow(id: "capture-history") }
-            ))
-            controller.sizingOptions = []
-            return controller
-        }
+        let _ = applicationDelegate.configureWindows(
+            capturePanel: { [weak applicationDelegate] in
+                let controller = NSHostingController(rootView: CapturePanelView(
+                    model: model,
+                    openSettings: { applicationDelegate?.showSettings() }
+                ))
+                controller.sizingOptions = []
+                return controller
+            },
+            settings: { [weak applicationDelegate] in
+                let controller = NSHostingController(rootView: SettingsView(
+                    model: model,
+                    preferences: model.preferences,
+                    loginItemController: loginItemController,
+                    openHistory: { applicationDelegate?.showCapturePanel() }
+                ))
+                controller.sizingOptions = []
+                return controller
+            }
+        )
 
         MenuBarExtra {
             Button(action: model.capture) {
@@ -39,10 +48,12 @@ struct TextLensApp: App {
             Button("Read Text from Image…", systemImage: "photo", action: model.chooseImage)
                 .disabled(model.isWorking)
 
+            if model.phase.isWorking {
+                Button("Cancel Capture", systemImage: "xmark.circle", action: model.cancelCapture)
+            }
+
             Section {
-                Button("Capture History…", systemImage: "clock.arrow.circlepath") {
-                    openWindow(id: "capture-history")
-                }
+                Button("Open TextLens", systemImage: "macwindow", action: applicationDelegate.showCapturePanel)
 
                 Button("Settings…", systemImage: "gearshape", action: applicationDelegate.showSettings)
                     .keyboardShortcut(",", modifiers: .command)
@@ -50,9 +61,7 @@ struct TextLensApp: App {
 
             if model.phase != .idle || model.feedback.tone != .neutral {
                 Section("Last activity") {
-                    Button(model.feedback.title, systemImage: model.feedback.symbol) {
-                        openWindow(id: "capture-history")
-                    }
+                    Button(model.feedback.title, systemImage: model.feedback.symbol, action: applicationDelegate.showCapturePanel)
                     if model.feedback.needsScreenRecordingAccess {
                         Button("Open Screen Recording Settings…", systemImage: "arrow.up.forward.app") {
                             CaptureViewModel.openScreenRecordingSettings()
@@ -76,16 +85,6 @@ struct TextLensApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        Window("Capture History", id: "capture-history") {
-            CaptureHistoryView(model: model)
-        }
-        .defaultSize(width: 760, height: 490)
-        .commands {
-            CommandGroup(replacing: .appSettings) {
-                Button("Settings…", action: applicationDelegate.showSettings)
-                    .keyboardShortcut(",", modifiers: .command)
-            }
-        }
     }
 
     private var menuBarSymbol: String {

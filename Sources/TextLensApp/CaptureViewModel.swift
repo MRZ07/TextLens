@@ -70,9 +70,14 @@ final class CaptureViewModel: ObservableObject {
     private let historyStore: CaptureHistoryStore
     let preferences: CapturePreferences
     private let notificationService: any CaptureNotificationSending
+    private let selectionTimeout: Duration
+    private let recognitionTimeout: Duration
     private var captureShortcutTasks: [Task<Void, Never>] = []
+    private var captureTask: Task<Void, Never>?
+    private var captureTimeoutTask: Task<Void, Never>?
 
     var isWorking: Bool { phase.isWorking || isChoosingImage }
+    var canClearHistory: Bool { !isWorking && (!history.isEmpty || historyLoadError != nil) }
 
     var filteredHistory: [CapturedText] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -87,7 +92,9 @@ final class CaptureViewModel: ObservableObject {
         historyStore: CaptureHistoryStore = CaptureHistoryStore(),
         preferences: CapturePreferences? = nil,
         notificationService: (any CaptureNotificationSending)? = nil,
-        listensForCaptureShortcuts: Bool = true
+        listensForCaptureShortcuts: Bool = true,
+        selectionTimeout: Duration = .seconds(90),
+        recognitionTimeout: Duration = .seconds(20)
     ) {
         self.screenCapture = screenCapture
         self.recognizer = recognizer
@@ -95,6 +102,8 @@ final class CaptureViewModel: ObservableObject {
         self.historyStore = historyStore
         self.preferences = preferences ?? CapturePreferences()
         self.notificationService = notificationService ?? CaptureNotificationService()
+        self.selectionTimeout = selectionTimeout
+        self.recognitionTimeout = recognitionTimeout
         reloadHistory()
         if listensForCaptureShortcuts {
             let preserveLineBreaksTask = Task { [weak self] in
@@ -115,6 +124,8 @@ final class CaptureViewModel: ObservableObject {
 
     deinit {
         captureShortcutTasks.forEach { $0.cancel() }
+        captureTask?.cancel()
+        captureTimeoutTask?.cancel()
     }
 
     func capture() {
@@ -133,13 +144,19 @@ final class CaptureViewModel: ObservableObject {
         panel.title = "Read text from an image"
         panel.prompt = "Read Text"
         panel.allowedContentTypes = [.image]
+        let parentWindow = NSApplication.shared.keyWindow
         NSApplication.shared.activate(ignoringOtherApps: true)
-        panel.begin { [weak self] response in
+        let handleSelection: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self else { return }
             self.isChoosingImage = false
             if response == .OK, let url = panel.url {
                 self.importImage(at: url)
             }
+        }
+        if let parentWindow, parentWindow.isVisible, parentWindow.attachedSheet == nil {
+            panel.beginSheetModal(for: parentWindow, completionHandler: handleSelection)
+        } else {
+            panel.begin(completionHandler: handleSelection)
         }
     }
 
@@ -171,6 +188,7 @@ final class CaptureViewModel: ObservableObject {
                 detail: "Drag around the text. Press Escape to cancel.",
                 tone: .neutral
             )
+            scheduleCaptureTimeout(after: selectionTimeout, title: "Screen capture timed out")
         case .image:
             phase = .recognizing
             feedback = CaptureFeedback(
@@ -178,9 +196,10 @@ final class CaptureViewModel: ObservableObject {
                 detail: "TextLens is loading the selected image.",
                 tone: .neutral
             )
+            scheduleCaptureTimeout(after: recognitionTimeout, title: "Opening image timed out")
         }
 
-        Task { [weak self] in
+        captureTask = Task { [weak self] in
             await self?.performCapture(
                 from: source,
                 recognizer: recognizer,
@@ -192,7 +211,45 @@ final class CaptureViewModel: ObservableObject {
         }
     }
 
+    func cancelCapture() {
+        guard captureTask != nil else { return }
+        captureTask?.cancel()
+        finishCapture()
+        showCaptureCancelled()
+    }
+
+    private func scheduleCaptureTimeout(after duration: Duration, title: String) {
+        captureTimeoutTask?.cancel()
+        captureTimeoutTask = Task { [weak self] in
+            do {
+                try await Task.sleep(for: duration)
+                try Task.checkCancellation()
+            } catch {
+                return
+            }
+            guard let self else { return }
+            self.cancelCapture()
+            self.presentError(title: title, detail: "Start another capture to try again.")
+        }
+    }
+
+    private func finishCapture() {
+        captureTimeoutTask?.cancel()
+        captureTimeoutTask = nil
+        captureTask = nil
+    }
+
+    private func showCaptureCancelled() {
+        phase = .idle
+        feedback = CaptureFeedback(
+            title: "Capture cancelled",
+            detail: "You can start another capture whenever you're ready.",
+            tone: .neutral
+        )
+    }
+
     func copyAgain(_ capture: CapturedText) {
+        guard !isWorking else { return }
         do {
             try clipboard.copy(capture.text)
             phase = .copied
@@ -210,6 +267,7 @@ final class CaptureViewModel: ObservableObject {
     }
 
     func clearHistory() {
+        guard canClearHistory else { return }
         do {
             try historyStore.clear()
             history.removeAll()
@@ -251,21 +309,24 @@ final class CaptureViewModel: ObservableObject {
         playNotificationSound: Bool,
         mode: CaptureTextMode
     ) async {
+        defer {
+            // A cancelled operation may return after its replacement has started.
+            if !Task.isCancelled { finishCapture() }
+        }
+        guard !Task.isCancelled else { return }
         let imageData: Data
         switch source {
         case .screen:
             do {
-                guard let capturedImage = try await screenCapture.captureRegion() else {
-                    phase = .idle
-                    feedback = CaptureFeedback(
-                        title: "Capture cancelled",
-                        detail: "Choose Capture Text to select another region.",
-                        tone: .neutral
-                    )
+                let capturedImage = try await screenCapture.captureRegion()
+                guard !Task.isCancelled else { return }
+                guard let capturedImage else {
+                    showCaptureCancelled()
                     return
                 }
                 imageData = capturedImage
             } catch let error as ScreenRecordingAccessRequired {
+                guard !Task.isCancelled else { return }
                 phase = .failed
                 feedback = CaptureFeedback(
                     title: "Screen recording access required",
@@ -275,6 +336,7 @@ final class CaptureViewModel: ObservableObject {
                 )
                 return
             } catch {
+                guard !Task.isCancelled else { return }
                 presentError(
                     title: "Couldn't capture the screen",
                     detail: "\(error.localizedDescription) Try another region or open a saved image."
@@ -287,6 +349,7 @@ final class CaptureViewModel: ObservableObject {
                     try Data(contentsOf: url)
                 }.value
             } catch {
+                guard !Task.isCancelled else { return }
                 presentError(
                     title: "Couldn't open the image",
                     detail: error.localizedDescription
@@ -295,12 +358,14 @@ final class CaptureViewModel: ObservableObject {
             }
         }
 
+        guard !Task.isCancelled else { return }
         phase = .recognizing
         feedback = CaptureFeedback(
             title: "Reading text…",
             detail: "TextLens is recognizing text on this Mac.",
             tone: .neutral
         )
+        scheduleCaptureTimeout(after: recognitionTimeout, title: "Text recognition timed out")
 
         let recognizedText: String
         do {
@@ -309,6 +374,7 @@ final class CaptureViewModel: ObservableObject {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             recognizedText = mode == .singleLine ? Self.joinLines(rawText) : rawText
         } catch {
+            guard !Task.isCancelled else { return }
             presentError(
                 title: "Couldn't read text from that area",
                 detail: error.localizedDescription
@@ -316,6 +382,7 @@ final class CaptureViewModel: ObservableObject {
             return
         }
 
+        guard !Task.isCancelled else { return }
         guard !recognizedText.isEmpty else {
             presentError(
                 title: "No text found",
@@ -325,52 +392,63 @@ final class CaptureViewModel: ObservableObject {
         }
 
         let item = CapturedText(id: UUID(), text: recognizedText, capturedAt: Date())
+        var copyFailure: Error?
         if autoCopy {
             do {
                 try clipboard.copy(recognizedText)
             } catch {
-                presentError(
-                    title: "Text was recognized but not copied",
-                    detail: "Check clipboard access, then try capturing again. \(error.localizedDescription)"
-                )
-                return
+                copyFailure = error
             }
         }
 
+        let copied = autoCopy && copyFailure == nil
         do {
             history = try historyStore.append(item).sorted { $0.capturedAt > $1.capturedAt }
             historyLoadError = nil
-            phase = autoCopy ? .copied : .recognized
-            feedback = CaptureFeedback(
-                title: autoCopy ? "Text copied" : "Text recognized",
-                detail: autoCopy
-                    ? "It's ready to paste and has been saved in local history."
-                    : "Open Capture History to review and copy it.",
-                tone: .success
-            )
-            if notifyOnSuccess {
-                await notificationService.notifySuccess(
-                    recognizedText: recognizedText,
-                    copiedToClipboard: autoCopy,
-                    playSound: playNotificationSound
-                )
-            }
         } catch {
-            phase = autoCopy ? .copied : .failed
+            phase = copied ? .copied : .failed
             feedback = CaptureFeedback(
-                title: autoCopy ? "Copied, but not saved to history" : "Text recognized, but not saved",
-                detail: autoCopy
+                title: copied ? "Copied, but not saved to history" : "Text recognized, but not saved",
+                detail: copied
                     ? "The text is on your clipboard. History couldn't be updated: \(error.localizedDescription)"
                     : "History couldn't be updated: \(error.localizedDescription)",
                 tone: .warning
             )
-            if autoCopy, notifyOnSuccess {
-                await notificationService.notifySuccess(
-                    recognizedText: recognizedText,
-                    copiedToClipboard: true,
-                    playSound: playNotificationSound
-                )
+            if copied && notifyOnSuccess {
+                sendSuccessNotification(for: recognizedText, copied: true, playSound: playNotificationSound)
             }
+            return
+        }
+
+        phase = copied ? .copied : .recognized
+        if let copyFailure {
+            feedback = CaptureFeedback(
+                title: "Saved to History",
+                detail: "Automatic copying failed. Use Copy Text to try again. \(copyFailure.localizedDescription)",
+                tone: .warning
+            )
+            return
+        }
+
+        feedback = CaptureFeedback(
+            title: copied ? "Text copied" : "Text recognized",
+            detail: copied
+                ? "It's ready to paste and has been saved in local history."
+                : "The text is ready to review and copy in Capture History.",
+            tone: .success
+        )
+        if notifyOnSuccess {
+            sendSuccessNotification(for: recognizedText, copied: copied, playSound: playNotificationSound)
+        }
+    }
+
+    private func sendSuccessNotification(for text: String, copied: Bool, playSound: Bool) {
+        Task { [notificationService] in
+            await notificationService.notifySuccess(
+                recognizedText: text,
+                copiedToClipboard: copied,
+                playSound: playSound
+            )
         }
     }
 

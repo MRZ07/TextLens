@@ -290,7 +290,7 @@ final class CaptureViewModelTests: XCTestCase {
         XCTAssertTrue(recognitionNotifications.soundValues.isEmpty)
     }
 
-    func testClipboardFailureDoesNotSaveOrSendSuccessNotification() async throws {
+    func testClipboardFailureSavesTextForManualCopyWithoutSendingSuccessNotification() async throws {
         let (store, directory) = try makeHistoryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         let clipboard = StubClipboard(shouldFail: true)
@@ -300,11 +300,33 @@ final class CaptureViewModelTests: XCTestCase {
         model.capture()
         await waitFor { !model.isWorking }
 
-        XCTAssertEqual(model.feedback.title, "Text was recognized but not copied")
-        XCTAssertTrue(try store.load().isEmpty)
+        XCTAssertEqual(model.feedback.title, "Saved to History")
+        XCTAssertEqual(model.feedback.tone, .warning)
+        XCTAssertEqual(try store.load().map(\.text), ["Readable text"])
         XCTAssertTrue(notifications.copiedValues.isEmpty)
         XCTAssertTrue(notifications.recognizedTexts.isEmpty)
         XCTAssertTrue(notifications.soundValues.isEmpty)
+
+        clipboard.shouldFail = false
+        model.copyAgain(try XCTUnwrap(model.history.first))
+        XCTAssertEqual(clipboard.copiedTexts, ["Readable text"])
+    }
+
+    func testUnreadableHistoryCanBeClearedAndUsedAgain() async throws {
+        let (store, directory) = try makeHistoryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try Data("Unreadable".utf8).write(to: directory.appendingPathComponent("history.json"))
+        let model = makeModel(historyStore: store)
+
+        XCTAssertNotNil(model.historyLoadError)
+        XCTAssertTrue(model.canClearHistory)
+        model.clearHistory()
+        XCTAssertNil(model.historyLoadError)
+        XCTAssertFalse(model.canClearHistory)
+
+        model.capture()
+        await waitFor { !model.isWorking }
+        XCTAssertEqual(try store.load().map(\.text), ["Readable text"])
     }
 
     func testHistoryFailureAfterCopyWarnsAndStillReportsCopiedText() async throws {
@@ -452,13 +474,70 @@ final class CaptureViewModelTests: XCTestCase {
         XCTAssertEqual(clipboard.copiedTexts, ["Readable text", "Newer feedback"])
     }
 
+    func testTimedOutRecognitionAllowsRetryAndIgnoresLateResult() async throws {
+        let (store, directory) = try makeHistoryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let recognizer = SuspendedFirstRecognition()
+        let clipboard = StubClipboard()
+        let notifications = StubNotifications()
+        let model = makeModel(
+            recognizer: recognizer,
+            historyStore: store,
+            clipboard: clipboard,
+            notifications: notifications,
+            recognitionTimeout: .milliseconds(100)
+        )
+
+        model.capture()
+        await waitFor { !model.isWorking }
+        XCTAssertEqual(model.feedback.title, "Text recognition timed out")
+        XCTAssertTrue(clipboard.copiedTexts.isEmpty)
+
+        model.capture()
+        await waitFor { !model.isWorking && notifications.completedCount == 1 }
+        await recognizer.completeFirstRecognition()
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(model.phase, .copied)
+        XCTAssertEqual(clipboard.copiedTexts, ["Retry result"])
+        XCTAssertEqual(try store.load().map(\.text), ["Retry result"])
+        XCTAssertEqual(notifications.recognizedTexts, ["Retry result"])
+    }
+
+    func testCancelCaptureUnlocksScreenSelection() async throws {
+        let (store, directory) = try makeHistoryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let screen = SuspendedScreenCapture()
+        let model = makeModel(screen: screen, historyStore: store)
+
+        model.capture()
+        for _ in 0..<1_000 {
+            if await screen.captureCount() == 1 { break }
+            await Task.yield()
+        }
+        model.cancelCapture()
+        XCTAssertEqual(model.feedback.title, "Capture cancelled")
+        XCTAssertFalse(model.isWorking)
+        await screen.complete(with: Data([1]))
+
+        model.capture()
+        for _ in 0..<1_000 {
+            if await screen.captureCount() == 2 { break }
+            await Task.yield()
+        }
+        await screen.complete(with: Data([1]))
+        await waitFor { !model.isWorking }
+        XCTAssertEqual(try store.load().map(\.text), ["Readable text"])
+    }
+
     private func makeModel(
         screen: any ScreenCapturing = FixedScreenCapture(imageData: Data([1])),
         recognizer: any TextRecognizing = FixedRecognizer(text: "Readable text"),
         historyStore: CaptureHistoryStore,
         clipboard: StubClipboard = StubClipboard(),
         preferences: CapturePreferences? = nil,
-        notifications: StubNotifications? = nil
+        notifications: StubNotifications? = nil,
+        recognitionTimeout: Duration = .seconds(20)
     ) -> CaptureViewModel {
         let resolvedPreferences = preferences ?? makePreferences()
         let resolvedNotifications = notifications ?? StubNotifications()
@@ -469,7 +548,8 @@ final class CaptureViewModelTests: XCTestCase {
             historyStore: historyStore,
             preferences: resolvedPreferences,
             notificationService: resolvedNotifications,
-            listensForCaptureShortcuts: false
+            listensForCaptureShortcuts: false,
+            recognitionTimeout: recognitionTimeout
         )
     }
 
@@ -536,7 +616,7 @@ private struct FixedRecognizer: TextRecognizing {
 
 private final class StubClipboard: ClipboardWriting {
     private(set) var copiedTexts: [String] = []
-    let shouldFail: Bool
+    var shouldFail: Bool
 
     init(shouldFail: Bool = false) {
         self.shouldFail = shouldFail
@@ -668,6 +748,22 @@ private actor SuspendedScreenCapture: ScreenCapturing {
 
     func complete(with data: Data?) {
         pendingContinuation?.resume(returning: data)
+        pendingContinuation = nil
+    }
+}
+
+private actor SuspendedFirstRecognition: TextRecognizing {
+    private var started = false
+    private var pendingContinuation: CheckedContinuation<String, Never>?
+
+    func recognize(imageData: Data) async throws -> String {
+        guard !started else { return "Retry result" }
+        started = true
+        return await withCheckedContinuation { pendingContinuation = $0 }
+    }
+
+    func completeFirstRecognition() {
+        pendingContinuation?.resume(returning: "Late result")
         pendingContinuation = nil
     }
 }

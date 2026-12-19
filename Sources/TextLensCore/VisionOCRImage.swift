@@ -47,9 +47,12 @@ struct VisionOCRImage {
     }
 
     func needsLargerText(_ result: VisionOCRResult) -> Bool {
+        min(image.width, image.height) <= 96 || hasSmallText(result)
+    }
+
+    func hasSmallText(_ result: VisionOCRResult) -> Bool {
         let height = CGFloat(rotation.height)
-        return min(image.width, image.height) <= 96
-            || result.lines.contains { $0.bounds.height * height < 18 }
+        return result.lines.contains { $0.bounds.height * height < 18 }
     }
 
     func prepared(enhanceContrast: Bool) -> Self? {

@@ -25,7 +25,7 @@ Download the signed and notarized ZIP, unzip it, and drag **TextLens.app** to **
 
 ## Quick start
 
-1. Open **TextLens** from Applications. It lives in the menu bar.
+1. Open **TextLens** from Applications. The panel shows the current capture above your history. Reopen it anytime from **Open TextLens** in the menu bar.
 2. Press <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>T</kbd> and drag around the text. On first use, allow screen recording if macOS asks.
 3. Paste the recognized text with <kbd>⌘</kbd><kbd>V</kbd>.
 
@@ -34,7 +34,8 @@ Download the signed and notarized ZIP, unzip it, and drag **TextLens.app** to **
 | Capture a region and keep its line breaks | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>T</kbd> |
 | Copy a region as one line | <kbd>⌘</kbd><kbd>⌥</kbd><kbd>⇧</kbd><kbd>L</kbd> |
 | Copy text from a saved screenshot or photo | Menu bar → **Read Text from Image…** |
-| Search and copy previous captures | Menu bar → **Capture History…** |
+| Cancel the current capture | **Cancel Capture** in the TextLens panel or menu bar |
+| Search and copy previous captures | **Capture History** in the TextLens panel |
 
 Change either shortcut in **Settings → Shortcuts**. If automatic copying is off, use **Copy Text** in Capture History.
 

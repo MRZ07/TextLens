@@ -44,9 +44,14 @@ public struct VisionTextRecognizer: TextRecognizing {
     }
 
     public func recognize(imageData: Data) async throws -> String {
-        try await Task.detached(priority: .userInitiated) {
-            try recognizeSynchronously(imageData: imageData)
-        }.value
+        let execution = VisionRecognitionExecution()
+        return try await withTaskCancellationHandler {
+            try await Task.detached(priority: .userInitiated) {
+                try recognizeSynchronously(imageData: imageData, execution: execution)
+            }.value
+        } onCancel: {
+            execution.cancel()
+        }
     }
 
     static func formatRecognizedLines(_ lines: [String]) -> String {
@@ -56,7 +61,8 @@ public struct VisionTextRecognizer: TextRecognizing {
             .joined(separator: "\n")
     }
 
-    private func recognizeSynchronously(imageData: Data) throws -> String {
+    private func recognizeSynchronously(imageData: Data, execution: VisionRecognitionExecution) throws -> String {
+        try execution.checkCancellation()
         guard let source = CGImageSourceCreateWithData(imageData as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             throw VisionTextRecognitionError.invalidImage
@@ -67,14 +73,17 @@ public struct VisionTextRecognizer: TextRecognizing {
 
         let input = VisionOCRImage(image: image, orientation: orientation)
         let configuredLanguage = language.flatMap { Self.supportedLanguages.contains($0) ? $0 : nil }
-        return try recognizeWithRecovery(input, language: configuredLanguage)
+        return try recognizeWithRecovery(input, language: configuredLanguage, execution: execution)
     }
 
-    private func recognizeWithRecovery(_ input: VisionOCRImage, language: String?) throws -> String {
+    private func recognizeWithRecovery(
+        _ input: VisionOCRImage, language: String?, execution: VisionRecognitionExecution
+    ) throws -> String {
         if input.orientation == .up,
            let row = OCRLabelRow(image: input.image)?.prepared(),
            let labels = try? recognize(
-               VisionOCRImage(image: row.image), language: language ?? Self.preferredLanguage(), languageCorrection: false
+               VisionOCRImage(image: row.image), language: language ?? Self.preferredLanguage(),
+               languageCorrection: false, execution: execution
            ),
            let text = labels.labelText(expectedCount: row.labelCount) {
             return text
@@ -82,30 +91,34 @@ public struct VisionTextRecognizer: TextRecognizing {
 
         var fastResult: VisionOCRResult?
         if mode == .fast, let language, Self.fastLanguages.contains(language) {
-            fastResult = try? recognize(input, level: .fast, language: language)
-            if let fastResult, fastResult.isReliable, !input.needsLargerText(fastResult) { return fastResult.text }
+            fastResult = try? recognize(input, level: .fast, language: language, execution: execution)
+            if let fastResult, fastResult.isReliable, !input.hasSmallText(fastResult) { return fastResult.text }
         }
 
         let primary: VisionOCRResult
         do {
-            primary = try recognize(input, language: language)
+            primary = try recognize(input, language: language, execution: execution)
         } catch {
-            return try recoverUsingVision(input, language: language, fastResult: fastResult, error: error)
+            try execution.checkCancellation()
+            return try recoverUsingVision(
+                input, language: language, fastResult: fastResult, error: error, execution: execution
+            )
         }
         if primary.isReliable, !input.needsLargerText(primary) { return primary.text }
 
         var result = fastResult.map { primary.merging($0) } ?? primary
         if let prepared = input.prepared(enhanceContrast: !primary.isReliable),
-           let retry = try? recognize(prepared, language: language) {
+           let retry = try? recognize(prepared, language: language, execution: execution) {
             result = result.merging(retry)
         }
 
         if !result.isReliable {
             let alternateLanguage: String? = language == nil ? Self.preferredLanguage() : nil
-            if let retry = try? recognize(input, language: alternateLanguage) {
+            if let retry = try? recognize(input, language: alternateLanguage, execution: execution) {
                 result = result.merging(retry)
             }
         }
+        try execution.checkCancellation()
         return result.text
     }
 
@@ -113,17 +126,19 @@ public struct VisionTextRecognizer: TextRecognizing {
         _ input: VisionOCRImage,
         language: String?,
         fastResult: VisionOCRResult?,
-        error: Error
+        error: Error,
+        execution: VisionRecognitionExecution
     ) throws -> String {
-        let cpuResult = try? recognize(input, language: language, onCPU: true)
+        let cpuResult = try? recognize(input, language: language, onCPU: true, execution: execution)
         if let cpuResult, cpuResult.isReliable { return cpuResult.text }
 
         var result = cpuResult ?? fastResult
         if let cpuResult, let fastResult { result = cpuResult.merging(fastResult) }
         if let prepared = input.prepared(enhanceContrast: true),
-           let normalized = try? recognize(prepared, language: language) {
+           let normalized = try? recognize(prepared, language: language, execution: execution) {
             result = result?.merging(normalized) ?? normalized
         }
+        try execution.checkCancellation()
         if let result { return result.text }
         throw VisionTextRecognitionError.failed(error.localizedDescription)
     }
@@ -133,7 +148,8 @@ public struct VisionTextRecognizer: TextRecognizing {
         level: VNRequestTextRecognitionLevel = .accurate,
         language: String?,
         onCPU: Bool = false,
-        languageCorrection: Bool? = nil
+        languageCorrection: Bool? = nil,
+        execution: VisionRecognitionExecution
     ) throws -> VisionOCRResult {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = level
@@ -143,15 +159,19 @@ public struct VisionTextRecognizer: TextRecognizing {
         } else {
             request.automaticallyDetectsLanguage = true
         }
-        if onCPU {
-            for (stage, devices) in try request.supportedComputeStageDevices {
-                if let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) {
+        if level == .accurate, let stages = try? request.supportedComputeStageDevices {
+            // Vision's default Neural Engine request can spend tens of seconds compiling at first use.
+            for (stage, devices) in stages {
+                if !onCPU, let gpu = devices.first(where: { if case .gpu = $0 { return true }; return false }) {
+                    request.setComputeDevice(gpu, for: stage)
+                } else if onCPU, let cpu = devices.first(where: { if case .cpu = $0 { return true }; return false }) {
                     request.setComputeDevice(cpu, for: stage)
                 }
             }
         }
 
-        try VNImageRequestHandler(cgImage: input.image, orientation: input.orientation).perform([request])
+        let handler = VNImageRequestHandler(cgImage: input.image, orientation: input.orientation)
+        try execution.perform(request, with: handler)
         let lines = (request.results ?? []).compactMap { observation -> VisionOCRResult.Line? in
             guard let candidate = observation.topCandidates(1).first,
                   let bounds = input.originalBounds(for: observation.boundingBox) else { return nil }
@@ -160,6 +180,34 @@ public struct VisionTextRecognizer: TextRecognizing {
             return VisionOCRResult.Line(text: text, confidence: candidate.confidence, bounds: bounds)
         }
         return VisionOCRResult(lines: lines)
+    }
+}
+
+private final class VisionRecognitionExecution: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isCancelled = false
+    private var activeRequest: VNRequest?
+
+    func checkCancellation() throws {
+        if lock.withLock({ isCancelled }) { throw CancellationError() }
+    }
+
+    func perform(_ request: VNRequest, with handler: VNImageRequestHandler) throws {
+        try lock.withLock {
+            guard !isCancelled else { throw CancellationError() }
+            activeRequest = request
+        }
+        defer { lock.withLock { activeRequest = nil } }
+        try handler.perform([request])
+        try checkCancellation()
+    }
+
+    func cancel() {
+        let request = lock.withLock {
+            isCancelled = true
+            return activeRequest
+        }
+        request?.cancel()
     }
 }
 

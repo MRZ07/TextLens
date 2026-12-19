@@ -41,7 +41,7 @@ struct SettingsView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background { TextLensWindowBackground() }
         .onAppear {
             loginItemController.refresh()
             refreshScreenRecordingAccess()
@@ -58,7 +58,6 @@ struct SettingsView: View {
             titleVisibility: .visible
         ) {
             Button("Clear History", role: .destructive) {
-                guard !model.isWorking else { return }
                 model.clearHistory()
             }
             Button("Cancel", role: .cancel) { }
@@ -100,7 +99,7 @@ struct SettingsView: View {
                     .padding(16)
             }
         }
-        .background(.regularMaterial)
+        .background(.thinMaterial)
     }
 
     private func sidebarButton(_ page: SettingsSection) -> some View {
@@ -119,10 +118,13 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 9)
             .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-            .background(
-                selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hoveredSection == page ? 0.06 : 0),
-                in: shape
-            )
+            .background {
+                if selected {
+                    Color.clear.textLensGlass(in: shape, tint: Color.accentColor.opacity(0.15))
+                } else if hoveredSection == page {
+                    shape.fill(Color.primary.opacity(0.06))
+                }
+            }
             .overlay {
                 if focusedSection == page {
                     shape.strokeBorder(Color.accentColor, lineWidth: 2)
@@ -283,7 +285,7 @@ struct SettingsView: View {
         .fixedSize()
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(color.opacity(0.12), in: .capsule)
+        .background(color.opacity(0.12), in: Capsule())
         .accessibilityLabel(hasScreenRecordingAccess ? "Screen recording granted" : "Screen recording not granted")
     }
 
@@ -306,7 +308,7 @@ struct SettingsView: View {
 
             Button("Open Capture History…", action: openHistory)
             Button("Clear Local History…", role: .destructive) { confirmingClear = true }
-                .disabled(model.history.isEmpty || model.isWorking)
+                .disabled(!model.canClearHistory)
         }
     }
 

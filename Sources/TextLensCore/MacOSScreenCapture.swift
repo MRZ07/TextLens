@@ -17,23 +17,28 @@ public struct MacOSScreenCapture: ScreenCapturing {
     }
 
     public func captureRegion() async throws -> Data? {
-        let outputURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("TextLens-\(UUID().uuidString).png")
-        defer { try? FileManager.default.removeItem(at: outputURL) }
+        let files = FileManager.default
+        let directory = files.temporaryDirectory
+            .appendingPathComponent("TextLens-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: directory) }
+        let outputURL = directory.appendingPathComponent("capture.png")
+        let errorURL = directory.appendingPathComponent("stderr")
+        // A file keeps the child from blocking on a full pipe while it is running.
+        try Data().write(to: errorURL)
+        let errorFile = try FileHandle(forWritingTo: errorURL)
+        defer { try? errorFile.close() }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-i", "-s", "-x", "-tpng", outputURL.path]
-        let errorPipe = Pipe()
-        process.standardError = errorPipe
+        process.arguments = ["-i", "-s", "-x", "-t", "png", outputURL.path]
+        process.standardError = errorFile
         let execution = ScreenCaptureExecution(process: process)
 
         let status: Int32
         do {
             status = try await withTaskCancellationHandler {
-                let status = try await Task.detached(priority: .userInitiated) {
-                    try execution.run()
-                }.value
+                let status = try await execution.run()
                 try Task.checkCancellation()
                 return status
             } onCancel: {
@@ -45,19 +50,17 @@ public struct MacOSScreenCapture: ScreenCapturing {
             throw MacOSScreenCaptureError.couldNotStart(error.localizedDescription)
         }
 
-        let errorOutput = String(
-            data: errorPipe.fileHandleForReading.readDataToEndOfFile(),
-            encoding: .utf8
-        )?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
+        let hasImage = files.fileExists(atPath: outputURL.path)
+        if (status != 0 || !hasImage), !Self.hasScreenRecordingAccess {
+            throw ScreenRecordingAccessRequired()
+        }
         guard status == 0 else {
-            if !Self.hasScreenRecordingAccess {
-                throw ScreenRecordingAccessRequired()
-            }
+            let errorOutput = (try? String(contentsOf: errorURL, encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             throw MacOSScreenCaptureError.failed(status: status, details: errorOutput)
         }
 
-        guard FileManager.default.fileExists(atPath: outputURL.path) else {
+        guard hasImage else {
             // screencapture exits successfully without producing a file when the user cancels.
             return nil
         }
@@ -79,35 +82,27 @@ private final class ScreenCaptureExecution: @unchecked Sendable {
         self.process = process
     }
 
-    func run() throws -> Int32 {
-        lock.lock()
-        let cancelledBeforeStart = isCancelled
-        lock.unlock()
-        if cancelledBeforeStart {
-            throw CancellationError()
+    func run() async throws -> Int32 {
+        try await withCheckedThrowingContinuation { continuation in
+            lock.withLock {
+                do {
+                    guard !isCancelled else { throw CancellationError() }
+                    process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
+                    try process.run()
+                } catch {
+                    process.terminationHandler = nil
+                    continuation.resume(throwing: error)
+                }
+            }
         }
-
-        try process.run()
-
-        lock.lock()
-        let shouldTerminate = isCancelled
-        lock.unlock()
-        if shouldTerminate && process.isRunning {
-            process.terminate()
-        }
-
-        process.waitUntilExit()
-        return process.terminationStatus
     }
 
     func cancel() {
-        lock.lock()
-        isCancelled = true
-        let shouldTerminate = process.isRunning
-        lock.unlock()
-
-        if shouldTerminate {
-            process.terminate()
+        lock.withLock {
+            isCancelled = true
+            if process.isRunning {
+                process.terminate()
+            }
         }
     }
 }
