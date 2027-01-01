@@ -43,6 +43,17 @@ public struct VisionTextRecognizer: TextRecognizing {
         return (try? request.supportedRecognitionLanguages()) ?? []
     }
 
+    /// Load Vision's accurate model off the main thread using only a synthetic image.
+    public static func warmUp() async {
+        guard let context = CGContext(
+            data: nil, width: 160, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ), let image = context.makeImage() else { return }
+        _ = try? VisionTextRecognizer().recognize(
+            VisionOCRImage(image: image), language: nil, execution: VisionRecognitionExecution()
+        )
+    }
+
     public func recognize(imageData: Data) async throws -> String {
         let execution = VisionRecognitionExecution()
         return try await withTaskCancellationHandler {
@@ -95,20 +106,26 @@ public struct VisionTextRecognizer: TextRecognizing {
             if let fastResult, fastResult.isReliable, !input.hasSmallText(fastResult) { return fastResult.text }
         }
 
+        // On shallow selections, read the enlarged glyphs first. Even a misread tiny
+        // glyph can score 1.0, leaving no way for a later pass to correct it.
+        try execution.checkCancellation()
+        let enlarged = input.isTightCrop ? input.prepared(enhanceContrast: true) : nil
         let primary: VisionOCRResult
         do {
-            primary = try recognize(input, language: language, execution: execution)
+            primary = try recognize(enlarged ?? input, language: language, execution: execution)
         } catch {
             try execution.checkCancellation()
             return try recoverUsingVision(
                 input, language: language, fastResult: fastResult, error: error, execution: execution
             )
         }
-        if primary.isReliable, !input.needsLargerText(primary) { return primary.text }
+        if primary.isReliable, enlarged != nil || !input.hasSmallText(primary) { return primary.text }
 
+        try execution.checkCancellation()
         var result = fastResult.map { primary.merging($0) } ?? primary
-        if let prepared = input.prepared(enhanceContrast: !primary.isReliable),
-           let retry = try? recognize(prepared, language: language, execution: execution) {
+        let alternateImage = enlarged == nil ? input.prepared(enhanceContrast: !primary.isReliable) : input
+        if let alternateImage,
+           let retry = try? recognize(alternateImage, language: language, execution: execution) {
             result = result.merging(retry)
         }
 

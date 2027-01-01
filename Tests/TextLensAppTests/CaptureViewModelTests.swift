@@ -165,7 +165,7 @@ final class CaptureViewModelTests: XCTestCase {
         XCTAssertEqual(model.feedback.title, "Text recognized")
         XCTAssertEqual(model.phase, .recognized)
 
-        model.copyAgain(try XCTUnwrap(model.history.first))
+        XCTAssertTrue(model.copyAgain(try XCTUnwrap(model.history.first)))
 
         XCTAssertEqual(clipboard.copiedTexts, ["Readable text"])
         XCTAssertEqual(model.feedback.title, "Copied again")
@@ -307,8 +307,11 @@ final class CaptureViewModelTests: XCTestCase {
         XCTAssertTrue(notifications.recognizedTexts.isEmpty)
         XCTAssertTrue(notifications.soundValues.isEmpty)
 
+        XCTAssertFalse(model.copyAgain(try XCTUnwrap(model.history.first)))
+        XCTAssertEqual(model.feedback.tone, .error)
+        XCTAssertTrue(clipboard.copiedTexts.isEmpty)
         clipboard.shouldFail = false
-        model.copyAgain(try XCTUnwrap(model.history.first))
+        XCTAssertTrue(model.copyAgain(try XCTUnwrap(model.history.first)))
         XCTAssertEqual(clipboard.copiedTexts, ["Readable text"])
     }
 

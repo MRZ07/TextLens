@@ -248,8 +248,9 @@ final class CaptureViewModel: ObservableObject {
         )
     }
 
-    func copyAgain(_ capture: CapturedText) {
-        guard !isWorking else { return }
+    @discardableResult
+    func copyAgain(_ capture: CapturedText) -> Bool {
+        guard !isWorking else { return false }
         do {
             try clipboard.copy(capture.text)
             phase = .copied
@@ -258,11 +259,13 @@ final class CaptureViewModel: ObservableObject {
                 detail: "This text is ready to paste.",
                 tone: .success
             )
+            return true
         } catch {
             presentError(
                 title: "Couldn't copy that capture",
                 detail: error.localizedDescription
             )
+            return false
         }
     }
 

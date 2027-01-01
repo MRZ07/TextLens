@@ -6,6 +6,9 @@ struct CapturePanelView: View {
     let openSettings: () -> Void
     @State private var selection: CapturedText.ID?
     @State private var confirmingClear = false
+    @State private var copiedCapture: CapturedText.ID?
+    @State private var copyReset: Task<Void, Never>?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
 
     private var selectedCapture: CapturedText? {
@@ -31,6 +34,8 @@ struct CapturePanelView: View {
                 selection = latest
             }
         }
+        .onChange(of: selection) { _, _ in resetCopyFeedback() }
+        .onDisappear { resetCopyFeedback() }
         .confirmationDialog(
             "Clear all captures?",
             isPresented: $confirmingClear,
@@ -145,9 +150,27 @@ struct CapturePanelView: View {
                 }
                 Spacer()
                 Button {
-                    model.copyAgain(item)
+                    resetCopyFeedback()
+                    if model.copyAgain(item) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) {
+                            copiedCapture = item.id
+                        }
+                        copyReset = Task { @MainActor in
+                            do { try await Task.sleep(for: .seconds(1.4)) }
+                            catch { return }
+                            resetCopyFeedback()
+                        }
+                    }
                 } label: {
-                    Label("Copy Text", systemImage: "doc.on.doc")
+                    ZStack {
+                        Label("Copy Text", systemImage: "doc.on.doc")
+                            .opacity(copiedCapture == item.id ? 0 : 1)
+                            .accessibilityHidden(copiedCapture == item.id)
+                        Label("Copied", systemImage: "checkmark")
+                            .opacity(copiedCapture == item.id ? 1 : 0)
+                            .accessibilityHidden(copiedCapture != item.id)
+                    }
+                    .fixedSize()
                 }
                 .buttonStyle(.bordered)
                 .disabled(model.isWorking)
@@ -166,6 +189,12 @@ struct CapturePanelView: View {
             .id(item.id)
         }
         .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func resetCopyFeedback() {
+        copyReset?.cancel()
+        copyReset = nil
+        copiedCapture = nil
     }
 
     private var captureStatus: some View {

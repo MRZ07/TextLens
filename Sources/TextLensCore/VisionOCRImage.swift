@@ -46,8 +46,8 @@ struct VisionOCRImage {
         }
     }
 
-    func needsLargerText(_ result: VisionOCRResult) -> Bool {
-        min(image.width, image.height) <= 96 || hasSmallText(result)
+    var isTightCrop: Bool {
+        rotation.height <= 40
     }
 
     func hasSmallText(_ result: VisionOCRResult) -> Bool {
