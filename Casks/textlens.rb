@@ -1,6 +1,6 @@
 cask "textlens" do
-  version "0.2.2"
-  sha256 "34c2bc62602cf4eb9fdee023057a1bfcf206145435cff998893e3185b32fad57"
+  version "0.2.3"
+  sha256 "4b208dfa040590309fa226f33c9b5b6fcd0bde4afb50e836d3814da29ffbf8fa"
 
   url "https://github.com/MRZ07/TextLens/releases/download/v#{version}/TextLens-#{version}.zip"
   name "TextLens"
