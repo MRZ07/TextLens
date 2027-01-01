@@ -1,11 +1,14 @@
 import SwiftUI
 import AppKit
 import KeyboardShortcuts
+import TextLensCore
 
 @main
 struct TextLensApp: App {
     @NSApplicationDelegateAdaptor(TextLensApplicationDelegate.self) private var applicationDelegate
-    @StateObject private var model = CaptureViewModel()
+    @StateObject private var model = CaptureViewModel(
+        recognitionWarmUp: Task.detached(priority: .utility) { await VisionTextRecognizer.warmUp() }
+    )
 
     var body: some Scene {
         let model = model

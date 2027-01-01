@@ -43,7 +43,8 @@ Change either shortcut in **Settings → Shortcuts**. If automatic copying is of
 
 - **Offline OCR.** Apple Vision reads text on your Mac. TextLens discards temporary screenshots and keeps the 100 most recent text captures locally. Clear them at any time in **Settings → History**.
 - **Multiple languages.** TextLens detects the language automatically by default. Use **Settings → Capture** to choose a language, use your system language, or enable spelling correction.
-- **Small text and tight selections.** Accurate mode can enlarge a selection and adjust contrast to recover difficult text. Fast mode prioritizes a quicker first pass for supported languages and switches to Accurate when a result is uncertain.
+- **First capture.** TextLens loads Apple Vision in the background using a generated “TextLens” sample. The first capture may take longer while macOS prepares the model.
+- **Small text and tight selections.** Accurate mode enlarges shallow selections and adjusts contrast before reading them. Clear lines usually need only one pass. Fast mode tries a quicker pass for supported languages and switches to Accurate when a result is uncertain.
 - **Screen recording access.** Check or manage permission in **Settings → General**. If macOS asks, reopen TextLens after granting access. You can read saved images without screen recording permission.
 - **Notifications and startup.** Manage text previews, sound, and launch at login in **Settings → General**. Text previews can appear on the Lock Screen.
 

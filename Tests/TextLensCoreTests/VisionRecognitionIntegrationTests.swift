@@ -34,6 +34,31 @@ final class VisionRecognitionIntegrationTests: XCTestCase {
         XCTAssertTrue(recognizedText.localizedCaseInsensitiveContains(expectedText), recognizedText)
     }
 
+    func testRecognizesLowContrastGermanTextWithoutExtraCharacters() async throws {
+        let expected = "Rechnung 2874"
+        let image = try renderedCoreTextImage(
+            expected, width: 160, height: 22, fontSize: 14, background: 0.16, foreground: 0.20
+        )
+        let text = try await VisionTextRecognizer().recognize(imageData: image)
+        XCTAssertEqual(text, expected)
+    }
+
+    func testRecognizesTinyTextInDarkSelection() async throws {
+        let image = try renderedCoreTextImage(
+            "Build 4827", width: 80, height: 13, fontSize: 9, background: 0.15, foreground: 0.8
+        )
+        let text = try await VisionTextRecognizer().recognize(imageData: image)
+        XCTAssertEqual(text, "Build 4827")
+    }
+
+    func testRecognizesFaintTextOnLightBackground() async throws {
+        let image = try renderedCoreTextImage(
+            "Build 4827", width: 112, height: 21, fontSize: 14, background: 0.97, foreground: 0.94
+        )
+        let text = try await VisionTextRecognizer().recognize(imageData: image)
+        XCTAssertEqual(text, "Build 4827")
+    }
+
     func testBlankImageDoesNotProduceText() async throws {
         let imageData = try renderedCoreTextImage("", width: 240, height: 90)
 

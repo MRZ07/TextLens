@@ -477,6 +477,51 @@ final class CaptureViewModelTests: XCTestCase {
         XCTAssertEqual(clipboard.copiedTexts, ["Readable text", "Newer feedback"])
     }
 
+    func testColdStartDoesNotConsumeTheRecognitionTimeout() async throws {
+        let (store, directory) = try makeHistoryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clipboard = StubClipboard()
+        let gate = AsyncStream<Void>.makeStream()
+        let warmUp = Task { for await _ in gate.stream {} }
+        defer { gate.continuation.finish() }
+        let model = makeModel(
+            historyStore: store, clipboard: clipboard,
+            recognitionTimeout: .milliseconds(100), recognitionWarmUp: warmUp
+        )
+
+        model.capture()
+        await waitFor { model.phase == .recognizing }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(model.isWorking)
+        XCTAssertTrue(clipboard.copiedTexts.isEmpty)
+
+        gate.continuation.finish()
+        await waitFor { !model.isWorking }
+        XCTAssertEqual(clipboard.copiedTexts, ["Readable text"])
+    }
+
+    func testCancellingDuringWarmUpOnlyCopiesTheNextSelection() async throws {
+        let (store, directory) = try makeHistoryStore()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clipboard = StubClipboard()
+        let gate = AsyncStream<Void>.makeStream()
+        let warmUp = Task { for await _ in gate.stream {} }
+        defer { gate.continuation.finish() }
+        let model = makeModel(historyStore: store, clipboard: clipboard, recognitionWarmUp: warmUp)
+
+        model.capture()
+        await waitFor { model.phase == .recognizing }
+        model.cancelCapture()
+        XCTAssertFalse(model.isWorking)
+        model.capture()
+        await waitFor { model.phase == .recognizing }
+        gate.continuation.finish()
+        await waitFor { !model.isWorking }
+
+        XCTAssertEqual(clipboard.copiedTexts, ["Readable text"])
+        XCTAssertEqual(try store.load().count, 1)
+    }
+
     func testTimedOutRecognitionAllowsRetryAndIgnoresLateResult() async throws {
         let (store, directory) = try makeHistoryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -540,13 +585,15 @@ final class CaptureViewModelTests: XCTestCase {
         clipboard: StubClipboard = StubClipboard(),
         preferences: CapturePreferences? = nil,
         notifications: StubNotifications? = nil,
-        recognitionTimeout: Duration = .seconds(20)
+        recognitionTimeout: Duration = .seconds(20),
+        recognitionWarmUp: Task<Void, Never>? = nil
     ) -> CaptureViewModel {
         let resolvedPreferences = preferences ?? makePreferences()
         let resolvedNotifications = notifications ?? StubNotifications()
         return CaptureViewModel(
             screenCapture: screen,
             recognizer: recognizer,
+            recognitionWarmUp: recognitionWarmUp,
             clipboard: clipboard,
             historyStore: historyStore,
             preferences: resolvedPreferences,

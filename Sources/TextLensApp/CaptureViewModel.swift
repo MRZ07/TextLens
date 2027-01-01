@@ -72,6 +72,7 @@ final class CaptureViewModel: ObservableObject {
     private let notificationService: any CaptureNotificationSending
     private let selectionTimeout: Duration
     private let recognitionTimeout: Duration
+    private var recognitionWarmUp: Task<Void, Never>?
     private var captureShortcutTasks: [Task<Void, Never>] = []
     private var captureTask: Task<Void, Never>?
     private var captureTimeoutTask: Task<Void, Never>?
@@ -88,6 +89,7 @@ final class CaptureViewModel: ObservableObject {
     init(
         screenCapture: any ScreenCapturing = MacOSScreenCapture(),
         recognizer: (any TextRecognizing)? = nil,
+        recognitionWarmUp: Task<Void, Never>? = nil,
         clipboard: any ClipboardWriting = SystemClipboard(),
         historyStore: CaptureHistoryStore = CaptureHistoryStore(),
         preferences: CapturePreferences? = nil,
@@ -104,6 +106,13 @@ final class CaptureViewModel: ObservableObject {
         self.notificationService = notificationService ?? CaptureNotificationService()
         self.selectionTimeout = selectionTimeout
         self.recognitionTimeout = recognitionTimeout
+        self.recognitionWarmUp = recognitionWarmUp
+        if let recognitionWarmUp {
+            Task { [weak self] in
+                await recognitionWarmUp.value
+                self?.recognitionWarmUp = nil
+            }
+        }
         reloadHistory()
         if listensForCaptureShortcuts {
             let preserveLineBreaksTask = Task { [weak self] in
@@ -363,12 +372,27 @@ final class CaptureViewModel: ObservableObject {
 
         guard !Task.isCancelled else { return }
         phase = .recognizing
+        // Accurate Vision requests may take tens of seconds to compile on first launch.
+        // Let a supported Fast request run immediately while the accurate model loads.
+        let startupTimeout = Duration.seconds(120)
+        if let recognitionWarmUp, (recognizer as? VisionTextRecognizer)?.usesFastPass != true {
+            feedback = CaptureFeedback(
+                title: "Preparing text recognition…",
+                detail: "macOS is loading the text recognition model. Your selection is ready.",
+                tone: .neutral
+            )
+            scheduleCaptureTimeout(after: startupTimeout, title: "Text recognition setup timed out")
+            await recognitionWarmUp.value
+            guard !Task.isCancelled else { return }
+            self.recognitionWarmUp = nil
+        }
         feedback = CaptureFeedback(
             title: "Reading text…",
             detail: "TextLens is recognizing text on this Mac.",
             tone: .neutral
         )
-        scheduleCaptureTimeout(after: recognitionTimeout, title: "Text recognition timed out")
+        let timeout = recognitionWarmUp == nil ? recognitionTimeout : startupTimeout
+        scheduleCaptureTimeout(after: timeout, title: "Text recognition timed out")
 
         let recognizedText: String
         do {

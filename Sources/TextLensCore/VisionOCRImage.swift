@@ -6,6 +6,8 @@ struct VisionOCRImage {
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
     private static let unitRect = CGRect(x: 0, y: 0, width: 1, height: 1)
     private static let unchangedAlpha = (0...255).map(UInt8.init)
+    private static let padding = 12
+    private static let maximumContentSize = 2400 - 2 * padding
 
     let image: CGImage
     let orientation: CGImagePropertyOrientation
@@ -47,7 +49,14 @@ struct VisionOCRImage {
     }
 
     var isTightCrop: Bool {
-        rotation.height <= 40
+        rotation.height <= 40 && rotation.width < Self.maximumContentSize
+    }
+
+    func needsLargerText(_ result: VisionOCRResult) -> Bool {
+        if hasSmallText(result) { return true }
+        // A short crop with space above or below the detected line may contain
+        // another, smaller line. Keep the recovery pass for those selections.
+        return rotation.height <= 96 && !result.lines.contains { $0.bounds.height >= 0.5 }
     }
 
     func hasSmallText(_ result: VisionOCRResult) -> Bool {
@@ -57,9 +66,9 @@ struct VisionOCRImage {
 
     func prepared(enhanceContrast: Bool) -> Self? {
         let rotation = rotation
-        let padding = 12
+        let padding = Self.padding
         let longestSide = max(rotation.width, rotation.height)
-        let scale = min(3, Double(2400 - 2 * padding) / Double(longestSide))
+        let scale = min(3, Double(Self.maximumContentSize) / Double(longestSide))
         guard scale > 1 || enhanceContrast else { return nil }
         let width = max(1, Int((Double(rotation.width) * scale).rounded()))
         let height = max(1, Int((Double(rotation.height) * scale).rounded()))
@@ -129,10 +138,11 @@ struct VisionOCRImage {
                 width: vImagePixelCount(context.width), rowBytes: context.bytesPerRow
             )
             var source = buffer
+            let gain = contrastGain(in: context, bytes: bytes, background: color)
             let tables = color.map { component in
                 let background = component * 255
                 return (0...255).map {
-                    UInt8(clamping: Int(((CGFloat($0) - background) * 1.45 + background).rounded()))
+                    UInt8(clamping: Int(((CGFloat($0) - background) * gain + background).rounded()))
                 }
             }
             vImageTableLookUp_ARGB8888(
@@ -140,5 +150,31 @@ struct VisionOCRImage {
             )
         }
         return context.makeImage()
+    }
+
+    private func contrastGain(in context: CGContext, bytes: UnsafePointer<UInt8>, background: [CGFloat]) -> CGFloat {
+        let standardGain: CGFloat = 1.45
+        guard isTightCrop else { return standardGain }
+
+        // Only boost faint text when the whole strip has little contrast. Stop
+        // scanning as soon as any channel already has enough range.
+        let targetRange: CGFloat = 96
+        let threshold = Int(targetRange / standardGain)
+        let red = Int(background[0] * 255)
+        let green = Int(background[1] * 255)
+        let blue = Int(background[2] * 255)
+        var difference = 0
+        for y in 0..<context.height {
+            let row = bytes + y * context.bytesPerRow
+            for x in stride(from: 0, to: context.width * 4, by: 4) {
+                difference = max(
+                    difference, abs(Int(row[x + 1]) - red),
+                    abs(Int(row[x + 2]) - green), abs(Int(row[x + 3]) - blue)
+                )
+                if difference >= threshold { return standardGain }
+            }
+        }
+        // Cap amplification so near-uniform backgrounds don't turn into strong noise.
+        return min(8, targetRange / CGFloat(max(1, difference)))
     }
 }

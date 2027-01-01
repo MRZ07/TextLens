@@ -1,4 +1,5 @@
 import CoreML
+import CoreText
 import Foundation
 import ImageIO
 import Vision
@@ -20,6 +21,11 @@ public struct VisionTextRecognizer: TextRecognizing {
         self.mode = mode
         self.language = language
         self.correctsLanguage = correctsLanguage
+    }
+
+    public var usesFastPass: Bool {
+        guard mode == .fast, let language else { return false }
+        return Self.fastLanguages.contains(language)
     }
 
     public static func preferredLanguage(in languages: [String] = Locale.preferredLanguages) -> String {
@@ -48,7 +54,17 @@ public struct VisionTextRecognizer: TextRecognizing {
         guard let context = CGContext(
             data: nil, width: 160, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
-        ), let image = context.makeImage() else { return }
+        ) else { return }
+        // A blank image only exercises detection, leaving the text reader cold.
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: context.width, height: context.height))
+        context.setFillColor(gray: 0, alpha: 1)
+        context.textPosition = CGPoint(x: 12, y: 20)
+        let text = NSAttributedString(string: "TextLens", attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, 30, nil)
+        ])
+        CTLineDraw(CTLineCreateWithAttributedString(text), context)
+        guard let image = context.makeImage() else { return }
         _ = try? VisionTextRecognizer().recognize(
             VisionOCRImage(image: image), language: nil, execution: VisionRecognitionExecution()
         )
@@ -101,7 +117,7 @@ public struct VisionTextRecognizer: TextRecognizing {
         }
 
         var fastResult: VisionOCRResult?
-        if mode == .fast, let language, Self.fastLanguages.contains(language) {
+        if let language, usesFastPass {
             fastResult = try? recognize(input, level: .fast, language: language, execution: execution)
             if let fastResult, fastResult.isReliable, !input.hasSmallText(fastResult) { return fastResult.text }
         }
@@ -119,7 +135,7 @@ public struct VisionTextRecognizer: TextRecognizing {
                 input, language: language, fastResult: fastResult, error: error, execution: execution
             )
         }
-        if primary.isReliable, enlarged != nil || !input.hasSmallText(primary) { return primary.text }
+        if primary.isReliable, enlarged != nil || !input.needsLargerText(primary) { return primary.text }
 
         try execution.checkCancellation()
         var result = fastResult.map { primary.merging($0) } ?? primary
